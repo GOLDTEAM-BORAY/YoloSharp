@@ -131,7 +131,7 @@ namespace YoloSharp.Models
             YoloDataLoader valDataLoader = new YoloDataLoader(valDataSet, config.BatchSize, num_worker: config.Workers, shuffle: false, device: config.Device);
 
             Optimizer optimizer = new SGD(yolo.parameters(), lr: config.LearningRate, momentum: 0.937f, weight_decay: 5e-4);
-            lr_scheduler.LRScheduler lr_scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max: 200);
+            lr_scheduler.LRScheduler lr_scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max: Math.Max(config.Epochs, 1));
             Console.WriteLine();
 
             AMPWrapper amp = new AMPWrapper(yolo, optimizer, precision: config.Dtype);
@@ -234,10 +234,6 @@ namespace YoloSharp.Models
                 {
                     using (NewDisposeScope())
                     {
-                        if (data["batch_idx"].NumberOfElements < 1)
-                        {
-                            continue;
-                        }
                         Tensor[] list = amp.Forward(data["images"]);
                         (Tensor ls, Tensor ls_item) = loss.forward(list.ToArray(), data);
                         if (loss_items.NumberOfElements < 1)

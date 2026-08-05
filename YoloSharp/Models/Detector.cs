@@ -100,10 +100,6 @@ namespace YoloSharp.Models
                 List<Tensor> true_classesList = new List<Tensor>();
                 foreach (Dictionary<string, Tensor> data in pbar)
                 {
-                    if (data["batch_idx"].NumberOfElements < 1)
-                    {
-                        continue;
-                    }
                     List<Tensor> preds = amp.Evaluate(data["images"].to(config.Dtype)).ToList();
                     Tensor pred = preds[0];
                     Tensor[] list = preds.Take(new Range(1, preds.Count)).ToArray();
@@ -148,12 +144,19 @@ namespace YoloSharp.Models
                 Tensor scores_total = torch.cat(pred_scoresList);
                 Tensor pred_classes_total = torch.cat(pred_classesList);
                 Tensor true_classes_total = torch.cat(true_classesList);
-                (Tensor tp, Tensor fp, Tensor p, Tensor r, Tensor f1, Tensor ap, Tensor unique_class, Tensor p_curve, Tensor r_curve, Tensor f1_curve, Tensor x, Tensor prec_values) = Metrics.ap_per_class(tp_total, scores_total, pred_classes_total, true_classes_total);
+                float R = 0;
+                float P = 0;
+                float mAP50 = 0;
+                float mAP50_95 = 0;
+                if (scores_total.NumberOfElements > 0 && true_classes_total.NumberOfElements > 0)
+                {
+                    (Tensor tp, Tensor fp, Tensor p, Tensor r, Tensor f1, Tensor ap, Tensor unique_class, Tensor p_curve, Tensor r_curve, Tensor f1_curve, Tensor x, Tensor prec_values) = Metrics.ap_per_class(tp_total, scores_total, pred_classes_total, true_classes_total);
 
-                float R = r.mean().ToSingle();
-                float P = p.mean().ToSingle();
-                float mAP50 = ap[.., 0].mean().ToSingle();
-                float mAP50_95 = ap[.., 1..].mean().ToSingle();
+                    R = r.mean().ToSingle();
+                    P = p.mean().ToSingle();
+                    mAP50 = ap[.., 0].mean().ToSingle();
+                    mAP50_95 = ap[.., 1..].mean().ToSingle();
+                }
 
                 StringBuilder resultBuilder = new StringBuilder();
                 resultBuilder.AppendFormat("{0,10}", "All");

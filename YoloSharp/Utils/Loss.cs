@@ -7,6 +7,23 @@ namespace YoloSharp.Utils
 {
 	internal class Loss
 	{
+		/// <summary>
+		/// Computes the target-score normalization denominator used by classification,
+		/// box, and DFL losses. Empty targets and assignments with zero alignment score
+		/// must still produce a finite background-classification loss.
+		/// </summary>
+		internal static Tensor NormalizeTargetScoreSum(Tensor targetScores)
+		{
+			using (NewDisposeScope())
+			{
+				return targetScores
+					.to(float32)
+					.sum()
+					.clamp(1)
+					.MoveToOuterDisposeScope();
+			}
+		}
+
 		private static float[] OKS_SIGMA
 		{
 			get
@@ -501,7 +518,7 @@ namespace YoloSharp.Utils
 
 					(_, Tensor target_bboxes, Tensor target_scores, Tensor fg_mask, _) = assigner.forward(pred_scores.detach().sigmoid(), (pred_bboxes.detach() * stride_tensor).type(gt_bboxes.dtype), anchor_points * stride_tensor, gt_labels, gt_bboxes, mask_gt);
 
-					Tensor target_scores_sum = max(target_scores.sum());
+					Tensor target_scores_sum = NormalizeTargetScoreSum(target_scores);
 					loss[1] = bce.forward(pred_scores, target_scores).sum() / target_scores_sum;  // BCE
 																								  //float loss1 = (this.bce.forward(pred_scores, target_scores.to(dtype)).sum() / target_scores_sum).ToSingle();  // BCE
 					if (fg_mask.sum().ToSingle() > 0)
@@ -624,7 +641,7 @@ namespace YoloSharp.Utils
 					Tensor pred_bboxes = bbox_decode(anchor_points, pred_distri);  // xyxy, (b, h*w, 4)
 
 					(_, Tensor target_bboxes, Tensor target_scores, Tensor fg_mask, Tensor target_gt_idx) = assigner.forward(pred_scores.detach().sigmoid(), (pred_bboxes.detach() * stride_tensor).type(gt_bboxes.dtype), anchor_points * stride_tensor, gt_labels, gt_bboxes, mask_gt);
-					Tensor target_scores_sum = max(target_scores.sum());
+					Tensor target_scores_sum = NormalizeTargetScoreSum(target_scores);
 					loss[2] = bce.forward(pred_scores, target_scores).sum() / target_scores_sum; //BCE
 					if (fg_mask.sum().ToSingle() > 0)
 					{
@@ -944,7 +961,7 @@ namespace YoloSharp.Utils
 				pred_kpts = this.kpts_decode(anchor_points, pred_kpts.view(shape.ToArray())); // (b, h*w, 17, 3)
 
 				(_, torch.Tensor target_bboxes, torch.Tensor target_scores, torch.Tensor fg_mask, torch.Tensor target_gt_idx) = base.assigner.forward(pred_scores.detach().sigmoid(), (pred_bboxes.detach() * stride_tensor).type(gt_bboxes.dtype), anchor_points * stride_tensor, gt_labels, gt_bboxes, mask_gt);
-				torch.Tensor target_scores_sum = max(target_scores.sum());
+				torch.Tensor target_scores_sum = NormalizeTargetScoreSum(target_scores);
 
 				// Cls loss
 				// loss[1] = self.varifocal_loss(pred_scores, target_scores, target_labels) / target_scores_sum  # VFL way

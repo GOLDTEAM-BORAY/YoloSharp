@@ -13,6 +13,8 @@ public class MixedPrecisionTrainer : IDisposable
 	private Device _device;
 	private ScalarType _precision;
 	private bool _isMixedPrecision;
+	private readonly float _minScale;
+	private readonly float _maxScale;
 
 	public MixedPrecisionTrainer(
 		float initScale = 65536.0f,
@@ -20,14 +22,28 @@ public class MixedPrecisionTrainer : IDisposable
 		float backoffFactor = 0.5f,
 		int growthInterval = 2000,
 		Device device = null,
-		ScalarType precision = ScalarType.Float32)  
+		ScalarType precision = ScalarType.Float32,
+		float minScale = 1e-4f,
+		float maxScale = 16777216f)
 	{
 		if (precision != ScalarType.Float16 && precision != ScalarType.BFloat16 && precision != ScalarType.Float32)
 		{
 			throw new ArgumentException("Precision must be Float16, BFloat16, or Float32", nameof(precision));
 		}
+		if (!float.IsFinite(minScale) || minScale <= 0)
+		{
+			throw new ArgumentOutOfRangeException(nameof(minScale), "Minimum loss scale must be finite and greater than zero.");
+		}
+		if (!float.IsFinite(maxScale) || maxScale < minScale)
+		{
+			throw new ArgumentOutOfRangeException(nameof(maxScale), "Maximum loss scale must be finite and no smaller than the minimum loss scale.");
+		}
+		if (!float.IsFinite(initScale) || initScale <= 0)
+		{
+			throw new ArgumentOutOfRangeException(nameof(initScale), "Initial loss scale must be finite and greater than zero.");
+		}
 
-		_lossScale = initScale;
+		_lossScale = Math.Clamp(initScale, minScale, maxScale);
 		_growthFactor = growthFactor;
 		_backoffFactor = backoffFactor;
 		_growthInterval = growthInterval;
@@ -36,6 +52,8 @@ public class MixedPrecisionTrainer : IDisposable
 		_device = device ?? (torch.cuda_is_available() ? CUDA : CPU);
 		_precision = precision;
 		_isMixedPrecision = (precision == ScalarType.Float16 || precision == ScalarType.BFloat16);
+		_minScale = minScale;
+		_maxScale = maxScale;
 
 		if (!_isMixedPrecision)
 		{
@@ -120,14 +138,14 @@ public class MixedPrecisionTrainer : IDisposable
 		if (_foundInf)
 		{
 			// If is Inf or NaN, reduce the scale.
-			_lossScale = _lossScale * _backoffFactor;
+			_lossScale = Math.Max(_lossScale * _backoffFactor, _minScale);
 			_growthCounter = 0;
 			//Console.Write($"Reducing loss scale to: {_lossScale}");
 		}
 		else if (_growthCounter >= _growthInterval)
 		{
 			// If there is a long time with no Inf or NaN, upscale the scale.
-			_lossScale = _lossScale * _growthFactor;
+			_lossScale = Math.Min(_lossScale * _growthFactor, _maxScale);
 			_growthCounter = 0;
 			//Console.Write($"Increasing loss scale to: {_lossScale}");
 		}
@@ -314,9 +332,14 @@ public class AMPWrapper : IDisposable
 
 		try
 		{
+			if (ContainsNonFinite(loss))
+			{
+				throw new ArithmeticException("Training loss contains NaN or Infinity.");
+			}
+
 			if (_isMixedPrecision)
 			{
-				var scaledLoss = _scaler.ScaleLoss(loss);
+				using var scaledLoss = _scaler.ScaleLoss(loss);
 				scaledLoss.backward();
 
 				bool hasInfNan = _scaler.CheckGradientsForInfNan(_model.parameters());
@@ -325,6 +348,7 @@ public class AMPWrapper : IDisposable
 				{
 					_scaler.UnscaleGradients(_model.parameters());
 					_optimizer.step();
+					_optimizer.zero_grad();
 				}
 				else
 				{
@@ -332,11 +356,6 @@ public class AMPWrapper : IDisposable
 				}
 
 				_scaler.Update();
-
-				if (scaledLoss.Handle != loss.Handle)
-				{
-					scaledLoss.Dispose();
-				}
 			}
 			else
 			{
@@ -357,6 +376,14 @@ public class AMPWrapper : IDisposable
 				_optimizer.zero_grad();
 			}
 			throw;
+		}
+	}
+
+	private static bool ContainsNonFinite(Tensor tensor)
+	{
+		using (NewDisposeScope())
+		{
+			return tensor.isinf().any().item<bool>() || tensor.isnan().any().item<bool>();
 		}
 	}
 
